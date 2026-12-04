@@ -1,10 +1,11 @@
 {
   "name": "hryvinskyi/magento2-head-tag-manager",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "HTML head tag manager for Magento 2 advanced element management capabilities",
   "type": "magento2-module",
   "require": {
     "magento/framework": "*",
+    "laminas/laminas-http": "*",
     "magento/module-page-cache": "*",
     "magento/module-cms": "*",
     "hryvinskyi/magento2-base": "^3.0"

@@ -11,6 +11,8 @@ namespace Hryvinskyi\HeadTagManager\Test\Integration;
 
 use Hryvinskyi\HeadTagManager\Api\HeadElement\HeadElementFactoryInterface;
 use Hryvinskyi\HeadTagManager\Api\HeadElement\HeadElementInterface;
+use Hryvinskyi\HeadTagManager\Api\HeadElementCollectionInterface;
+use Hryvinskyi\HeadTagManager\Api\HeadRendererInterface;
 use Hryvinskyi\HeadTagManager\Api\HeadTagManagerInterface;
 use Hryvinskyi\HeadTagManager\Api\Registry\HeadElementFactoryRegistryInterface;
 use Hryvinskyi\HeadTagManager\Api\Serializer\HeadElementSerializerInterface;
@@ -24,6 +26,7 @@ use Hryvinskyi\HeadTagManager\Model\HeadElement\MetaElement;
 use Hryvinskyi\HeadTagManager\Model\HeadElement\ScriptElement;
 use Hryvinskyi\HeadTagManager\Model\HeadElement\StyleElement;
 use Hryvinskyi\HeadTagManager\Model\Serializer\Strategy\MetaElementSerializationStrategy;
+use Hryvinskyi\HeadTagManager\Test\Integration\Fixture\ReplacementHeadTagManager;
 use Magento\TestFramework\Helper\Bootstrap;
 use PHPUnit\Framework\TestCase;
 
@@ -99,6 +102,26 @@ class HeadTagManagerIntegrationTest extends TestCase
         self::assertInstanceOf(HeadTagManagerInterface::class, $manager);
 
         return $manager;
+    }
+
+    /**
+     * Code that only keeps or only renders the elements still works on the manager a project put in place of the
+     * module's own
+     *
+     * @magentoAppIsolation enabled
+     */
+    public function testAReplacementOfTheHeadTagManagerIsAlsoTheCollectionAndTheRenderer(): void
+    {
+        $objectManager = Bootstrap::getObjectManager();
+        $objectManager->configure([
+            'preferences' => [HeadTagManagerInterface::class => ReplacementHeadTagManager::class],
+        ]);
+
+        $manager = $objectManager->get(HeadTagManagerInterface::class);
+
+        self::assertInstanceOf(ReplacementHeadTagManager::class, $manager);
+        self::assertSame($manager, $objectManager->get(HeadElementCollectionInterface::class));
+        self::assertSame($manager, $objectManager->get(HeadRendererInterface::class));
     }
 
     /**

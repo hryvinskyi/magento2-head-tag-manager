@@ -9,12 +9,15 @@ declare(strict_types=1);
 
 namespace Hryvinskyi\HeadTagManager\Test\Unit\Plugin\Framework\Controller;
 
-use Hryvinskyi\HeadTagManager\Api\HeadTagManagerInterface;
+use Hryvinskyi\HeadTagManager\Api\HeadRendererInterface;
+use Hryvinskyi\HeadTagManager\Model\Page\HeadPlaceholder;
 use Hryvinskyi\HeadTagManager\Plugin\Framework\Controller\Result;
+use Laminas\Http\Header\GenericHeader;
 use Magento\Framework\App\Response\Http as HttpResponse;
 use Magento\Framework\App\Response\HttpInterface;
 use Magento\Framework\App\ResponseInterface;
 use Magento\Framework\Controller\ResultInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -31,9 +34,9 @@ class ResultTest extends TestCase
     private Result $plugin;
 
     /**
-     * @var HeadTagManagerInterface&MockObject
+     * @var HeadRendererInterface&MockObject
      */
-    private MockObject $headTagManager;
+    private MockObject $headRenderer;
 
     /**
      * @var LoggerInterface&MockObject
@@ -57,7 +60,7 @@ class ResultTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->headTagManager = $this->createMock(HeadTagManagerInterface::class);
+        $this->headRenderer = $this->createMock(HeadRendererInterface::class);
         $this->logger = $this->createMock(LoggerInterface::class);
         $this->result = $this->createMock(ResultInterface::class);
         $this->response = $this->createMock(HttpResponse::class);
@@ -67,13 +70,13 @@ class ResultTest extends TestCase
             return $this->response;
         });
 
-        $this->plugin = new Result($this->headTagManager, $this->logger);
+        $this->plugin = new Result($this->headRenderer, new HeadPlaceholder(), $this->logger);
     }
 
     public function testSkipsAnEmptyResponse(): void
     {
         $this->response->method('getContent')->willReturn('');
-        $this->headTagManager->expects($this->never())->method('render');
+        $this->headRenderer->expects($this->never())->method('render');
 
         $this->assertSame($this->result, $this->afterRenderResult());
         $this->assertNull($this->writtenContent);
@@ -82,7 +85,7 @@ class ResultTest extends TestCase
     public function testSkipsANonHtmlResponse(): void
     {
         $this->response->method('getContent')->willReturn('{"status": "success"}');
-        $this->headTagManager->expects($this->never())->method('render');
+        $this->headRenderer->expects($this->never())->method('render');
 
         $this->assertSame($this->result, $this->afterRenderResult());
         $this->assertNull($this->writtenContent);
@@ -91,7 +94,7 @@ class ResultTest extends TestCase
     public function testInjectsTheHeadTagsInPlaceOfThePlaceholder(): void
     {
         $this->response->method('getContent')->willReturn(self::PAGE);
-        $this->headTagManager->method('render')->willReturn('<meta name="test" content="value">');
+        $this->headRenderer->method('render')->willReturn('<meta name="test" content="value">');
 
         $this->assertSame($this->result, $this->afterRenderResult());
         $this->assertSame(
@@ -103,10 +106,39 @@ class ResultTest extends TestCase
     public function testLeavesAResponseWithoutThePlaceholderUntouched(): void
     {
         $this->response->method('getContent')->willReturn(self::EMPTY_HEAD_PAGE);
-        $this->headTagManager->expects($this->never())->method('render');
+        $this->headRenderer->expects($this->never())->method('render');
 
         $this->assertSame($this->result, $this->afterRenderResult());
         $this->assertNull($this->writtenContent);
+    }
+
+    /**
+     * @return array<string, array{string, string|null}> a declared content type, the body the plugin stores
+     */
+    public static function declaredContentTypes(): array
+    {
+        return [
+            'another type than HTML: the body is data and stays as it is' => ['application/json', null],
+            'HTML: the page is filled' => [
+                'text/html; charset=UTF-8',
+                '<!DOCTYPE html><html><head><meta name="test" content="value"></head><body></body></html>',
+            ],
+        ];
+    }
+
+    /**
+     * A body that carries the placeholder is changed only in a response that does not declare another type
+     */
+    #[DataProvider('declaredContentTypes')]
+    public function testOnlyAResponseThatIsHtmlIsFilled(string $contentType, ?string $stored): void
+    {
+        $this->response->method('getHeader')->with('Content-Type')
+            ->willReturn(new GenericHeader('Content-Type', $contentType));
+        $this->response->method('getContent')->willReturn(self::PAGE);
+        $this->headRenderer->method('render')->willReturn('<meta name="test" content="value">');
+
+        $this->assertSame($this->result, $this->afterRenderResult());
+        $this->assertSame($stored, $this->writtenContent);
     }
 
     /**
@@ -115,7 +147,7 @@ class ResultTest extends TestCase
     public function testRemovesThePlaceholderWhenThereIsNothingToInject(): void
     {
         $this->response->method('getContent')->willReturn(self::PAGE);
-        $this->headTagManager->method('render')->willReturn('');
+        $this->headRenderer->method('render')->willReturn('');
 
         $this->assertSame($this->result, $this->afterRenderResult());
         $this->assertSame(self::EMPTY_HEAD_PAGE, $this->writtenContent);
@@ -128,7 +160,7 @@ class ResultTest extends TestCase
     {
         $failure = new \RuntimeException('render failed');
         $this->response->method('getContent')->willReturn(self::PAGE);
-        $this->headTagManager->method('render')->willThrowException($failure);
+        $this->headRenderer->method('render')->willThrowException($failure);
         $this->logger->expects($this->once())
             ->method('error')
             ->with(
@@ -142,9 +174,14 @@ class ResultTest extends TestCase
 
     public function testSkipsAConfiguredResponseClass(): void
     {
-        $plugin = new Result($this->headTagManager, $this->logger, ['http' => HttpInterface::class]);
+        $plugin = new Result(
+            $this->headRenderer,
+            new HeadPlaceholder(),
+            $this->logger,
+            ['http' => HttpInterface::class]
+        );
         $this->response->method('getContent')->willReturn(self::PAGE);
-        $this->headTagManager->expects($this->never())->method('render');
+        $this->headRenderer->expects($this->never())->method('render');
 
         $this->assertSame($this->result, $plugin->afterRenderResult($this->result, $this->result, $this->response));
         $this->assertNull($this->writtenContent);
@@ -156,7 +193,7 @@ class ResultTest extends TestCase
     public function testPassesThroughAResponseThatIsNotHttp(): void
     {
         $response = $this->createMock(ResponseInterface::class);
-        $this->headTagManager->expects($this->never())->method('render');
+        $this->headRenderer->expects($this->never())->method('render');
 
         $this->assertSame($this->result, $this->plugin->afterRenderResult($this->result, $this->result, $response));
     }

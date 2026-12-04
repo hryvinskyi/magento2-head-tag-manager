@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.0] - 2026-12-04
+
+### Added
+- `HeadElementCollectionInterface` and `HeadRendererInterface` (`@api`): the parts of the head tag manager for code that only keeps elements, or only renders them. `HeadTagManagerInterface` extends both and has the methods it had. Each part resolves through the manager's own DI preference, so the three are one object for a request, also in a project that replaces the manager
+- `HeadPlaceholderInterface` with `Model\Page\HeadPlaceholder`, not `@api`: finds the head placeholder in a rendered page and writes the elements into it
+- README: where the elements are written in each theme, and what the module costs a request
+
+### Fixed
+- A page's encoding declaration stays at the top of its head. A theme that prints Magento's `require.js` block (Luma, Blank and the themes built on them) prints the head placeholder ahead of `<meta charset>`, so every element was written before the declaration. A browser looks for the declaration only in the first 1024 bytes of a page: on a Luma page with 14 KB of head elements it stood at byte 14,276, and stands at byte 351 with this change. Where the declaration follows the placeholder, the declaration is moved up to the placeholder and the elements follow it; nothing else changes its order, and a placeholder behind the declaration, as in a Hyvä theme, takes the elements where it stands, as before. The README has the rule in full under "Where the elements are written"
+- A page that carries the placeholder more than once gets the elements once, at the first one, and loses the others; before, each placeholder was replaced by all the elements
+
+### Changed
+- Which responses the result plugin changes. It reads a response that declares no content type other than HTML, and writes the elements when the body carries the placeholder. Before, it read every body and wrote only into one that also held `<!DOCTYPE html` or `<html`. So a JSON answer is never read, also when its text holds a rendered page, and an HTML fragment that carries the placeholder gets the elements
+- Writing the elements into a 110 KB page takes 16 µs in place of 37 µs
+- The block HTML cache compares the head elements before and after a block renders with one comparison, and walks them only when the block added or replaced one
+- `Plugin\Framework\Controller\Result::__construct()` takes a `HeadRendererInterface` and a `HeadPlaceholderInterface` in place of the `HeadTagManagerInterface`; its `skipClasses` argument is unchanged. `Model\Cache\BlockHtmlCacheLoader::__construct()` takes the manager as `HeadElementCollectionInterface $headElements`. Neither class is `@api`
+- Requires `laminas/laminas-http`, whose header type the result plugin reads. `magento/framework` requires it too, so an installation has it already
+
+### Removed
+- The debug log lines the result plugin wrote for every storefront response: "Skipping head tag injection for …", "Head placeholder not found in response content", "No head tags to inject" and "Head tags successfully injected into result response". A failure to render the head is still logged as an error
+
 ## [4.0.0] - 2026-11-09
 
 ### Added

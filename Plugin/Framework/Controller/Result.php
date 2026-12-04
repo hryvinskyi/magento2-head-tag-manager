@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace Hryvinskyi\HeadTagManager\Plugin\Framework\Controller;
 
-use Hryvinskyi\HeadTagManager\Api\HeadTagManagerInterface;
+use Hryvinskyi\HeadTagManager\Api\HeadRendererInterface;
+use Hryvinskyi\HeadTagManager\Api\Page\HeadPlaceholderInterface;
+use Laminas\Http\Header\HeaderInterface;
 use Magento\Framework\App\Response\Http as HttpResponse;
 use Magento\Framework\App\ResponseInterface;
 use Magento\Framework\Controller\ResultInterface;
@@ -17,31 +19,34 @@ use Psr\Log\LoggerInterface;
 use Throwable;
 
 /**
- * Replaces the head placeholder of a rendered HTML page with the head elements, before the page cache stores the page
+ * Writes the head elements into a rendered page, before the page cache stores the page
  *
- * The placeholder is always replaced, with nothing when there are no elements or rendering them failed, so neither
- * the page nor its cached copy ever carries it.
+ * A page is an HTTP response that declares no content type other than HTML and whose body carries the head
+ * placeholder. A response that declares another type, a JSON answer for instance, is never read: text inside its
+ * body is data, whatever it looks like. An HTML response without the placeholder (a fragment, a page whose head
+ * template did not render) costs one search of its body and keeps it.
+ *
+ * In a page the placeholder is always removed, with nothing written when there are no elements or rendering them
+ * failed, so neither the page nor its cached copy ever carries it.
  */
 class Result
 {
-    private const HTML_DOCTYPE_PATTERN = '<!DOCTYPE html';
-    private const HTML_TAG_PATTERN = '<html';
-    private const HEAD_PLACEHOLDER = '<!-- {{HRYVINSKYI:PLACEHOLDER:HEAD_ADDITIONAL}} -->';
-
     /**
-     * @param HeadTagManagerInterface $headTagManager renders the head elements
-     * @param LoggerInterface $logger records skipped responses and rendering failures
+     * @param HeadRendererInterface $headRenderer renders the head elements
+     * @param HeadPlaceholderInterface $placeholder finds the placeholder in a page and writes the elements into it
+     * @param LoggerInterface $logger records a rendering failure
      * @param array<string,class-string> $skipClasses response classes or interfaces left untouched, by item name
      */
     public function __construct(
-        private readonly HeadTagManagerInterface $headTagManager,
+        private readonly HeadRendererInterface $headRenderer,
+        private readonly HeadPlaceholderInterface $placeholder,
         private readonly LoggerInterface $logger,
         private readonly array $skipClasses = []
     ) {
     }
 
     /**
-     * Inject the head elements into the rendered HTTP response
+     * Write the head elements into the rendered HTTP response
      *
      * @param ResultInterface $subject the intercepted result; the signature of an after plugin requires it
      * @param ResultInterface $result
@@ -53,21 +58,19 @@ class Result
         ResultInterface $result,
         ResponseInterface $response
     ): ResultInterface {
-        if (!$response instanceof HttpResponse || $this->isClassSkipped($response)) {
+        if (!$response instanceof HttpResponse
+            || $this->isClassSkipped($response)
+            || $this->declaresAnotherContentType($response)
+        ) {
             return $result;
         }
 
-        $content = $this->htmlContent($response);
-        if ($content === null) {
+        $content = $response->getContent();
+        if (!is_string($content) || !$this->placeholder->isIn($content)) {
             return $result;
         }
 
-        if (!str_contains($content, self::HEAD_PLACEHOLDER)) {
-            $this->logger->debug('Head placeholder not found in response content');
-            return $result;
-        }
-
-        $response->setContent(str_replace(self::HEAD_PLACEHOLDER, $this->renderHead(), $content));
+        $response->setContent($this->placeholder->fill($content, $this->renderHead()));
 
         return $result;
     }
@@ -82,10 +85,6 @@ class Result
     {
         foreach ($this->skipClasses as $skipClass) {
             if ($response instanceof $skipClass) {
-                $this->logger->debug(
-                    'Skipping head tag injection for class: ' . get_class($response),
-                    ['skip_class' => $skipClass]
-                );
                 return true;
             }
         }
@@ -94,26 +93,19 @@ class Result
     }
 
     /**
-     * Get the response body when it is an HTML page, or null when it is empty or not HTML
+     * Check if the response declares a content type other than HTML
+     *
+     * A page result sets no content type header of its own, and PHP then sends its default, HTML. A result of
+     * another kind declares its type before it renders.
      *
      * @param HttpResponse $response
-     * @return string|null
+     * @return bool
      */
-    private function htmlContent(HttpResponse $response): ?string
+    private function declaresAnotherContentType(HttpResponse $response): bool
     {
-        $content = $response->getContent();
+        $contentType = $response->getHeader('Content-Type');
 
-        if (!is_string($content) || $content === '') {
-            $this->logger->debug('Skipping head tag injection for empty response');
-            return null;
-        }
-
-        if (!str_contains($content, self::HTML_DOCTYPE_PATTERN) && !str_contains($content, self::HTML_TAG_PATTERN)) {
-            $this->logger->debug('Skipping head tag injection for non-HTML response');
-            return null;
-        }
-
-        return $content;
+        return $contentType instanceof HeaderInterface && stripos($contentType->getFieldValue(), 'html') === false;
     }
 
     /**
@@ -124,7 +116,7 @@ class Result
     private function renderHead(): string
     {
         try {
-            $headContent = $this->headTagManager->render();
+            return $this->headRenderer->render();
         } catch (Throwable $exception) {
             $this->logger->error(
                 'Error while adding head elements to Result response: ' . $exception->getMessage(),
@@ -133,12 +125,5 @@ class Result
 
             return '';
         }
-
-        $this->logger->debug(
-            $headContent === '' ? 'No head tags to inject' : 'Head tags successfully injected into result response',
-            ['tags_count' => substr_count($headContent, '<')]
-        );
-
-        return $headContent;
     }
 }

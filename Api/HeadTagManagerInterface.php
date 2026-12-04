@@ -15,6 +15,9 @@ use Hryvinskyi\HeadTagManager\Api\HeadElement\HeadElementInterface;
 /**
  * Collects the elements a request adds to the HTML head and renders them in sort order
  *
+ * It creates the elements, keeps them (HeadElementCollectionInterface) and renders them (HeadRendererInterface).
+ * Code that only keeps or only renders them asks for that part alone; all three are one object for a request.
+ *
  * An attribute value is a string, an int, a float, a bool, a \Stringable, an array or null: `true` renders the
  * attribute in its boolean form, `false` and `null` leave it out. Only link and meta elements render an array
  * (as data attributes, a class list, a style or JSON); a script or style element with one fails to render.
@@ -22,7 +25,7 @@ use Hryvinskyi\HeadTagManager\Api\HeadElement\HeadElementInterface;
  * @phpstan-import-type HeadElementData from HeadElementFactoryInterface
  * @api
  */
-interface HeadTagManagerInterface
+interface HeadTagManagerInterface extends HeadElementCollectionInterface, HeadRendererInterface
 {
     /**
      * Create a head element of a registered type and add it under a key
@@ -56,29 +59,6 @@ interface HeadTagManagerInterface
      * @return $this
      */
     public function removeElement(string $key): HeadTagManagerInterface;
-
-    /**
-     * Check if element exists by key
-     *
-     * @param string $key Element key
-     * @return bool
-     */
-    public function hasElement(string $key): bool;
-
-    /**
-     * Get element by key
-     *
-     * @param string $key Element key
-     * @return HeadElementInterface|null
-     */
-    public function getElement(string $key): ?HeadElementInterface;
-
-    /**
-     * Get every element added so far, keyed by element key, in insertion order
-     *
-     * @return array<string, HeadElementInterface>
-     */
-    public function getAllElements(): array;
 
     /**
      * Remove every element
@@ -194,22 +174,6 @@ interface HeadTagManagerInterface
         array $attributes = [],
         ?string $key = null
     ): HeadTagManagerInterface;
-
-    /**
-     * Render every element, lowest sort order first, one per line
-     *
-     * An element that fails to render is logged and left out; the others are still rendered.
-     *
-     * @return string
-     */
-    public function render(): string;
-
-    /**
-     * Get the HTML of every element that renders, keyed by element key, in the order render() uses
-     *
-     * @return array<string, string>
-     */
-    public function getRenderedElements(): array;
 
     /**
      * Generate the key an element is stored under from its type and data

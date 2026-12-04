@@ -25,6 +25,16 @@
                 type="Hryvinskyi\HeadTagManager\Model\Cache\CachedBlockHtmlCodec"/>
     <preference for="Hryvinskyi\HeadTagManager\Api\Cache\BlockHtmlCacheLoaderInterface"
                 type="Hryvinskyi\HeadTagManager\Model\Cache\BlockHtmlCacheLoader"/>
+    <preference for="Hryvinskyi\HeadTagManager\Api\Page\HeadPlaceholderInterface"
+                type="Hryvinskyi\HeadTagManager\Model\Page\HeadPlaceholder"/>
+    <!--
+        The collection and the renderer are parts of the head tag manager. Each resolves through the manager's own
+        preference, so whatever class that preference names, the three are one object for a request.
+    -->
+    <preference for="Hryvinskyi\HeadTagManager\Api\HeadElementCollectionInterface"
+                type="Hryvinskyi\HeadTagManager\Api\HeadTagManagerInterface"/>
+    <preference for="Hryvinskyi\HeadTagManager\Api\HeadRendererInterface"
+                type="Hryvinskyi\HeadTagManager\Api\HeadTagManagerInterface"/>
 
     <!-- A block's head elements are stored in and restored from its own block HTML cache entry -->
     <type name="Magento\Framework\Cache\LockGuardedCacheLoader">

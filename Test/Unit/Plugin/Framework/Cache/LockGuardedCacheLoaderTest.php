@@ -103,14 +103,11 @@ class LockGuardedCacheLoaderTest extends TestCase
             ->with($loader, $collector, $saver)
             ->willReturn(['loader' => $wrappedLoader, 'collector' => $wrappedCollector, 'saver' => $wrappedSaver]);
 
+        $firstLoad = $this->plugin->beforeLockedLoadData($this->subject, $lockName, $loader, $collector, $saver);
+        $secondLoad = $this->plugin->beforeLockedLoadData($this->subject, $lockName, $loader, $collector, $saver);
+
         $expected = [$lockName, $wrappedLoader, $wrappedCollector, $wrappedSaver];
-        self::assertSame(
-            $expected,
-            $this->plugin->beforeLockedLoadData($this->subject, $lockName, $loader, $collector, $saver)
-        );
-        self::assertSame(
-            $expected,
-            $this->plugin->beforeLockedLoadData($this->subject, $lockName, $loader, $collector, $saver)
-        );
+        self::assertSame($expected, $firstLoad);
+        self::assertSame($expected, $secondLoad, 'A second load under the same key is wrapped again.');
     }
 }

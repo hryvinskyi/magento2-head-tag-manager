@@ -9,7 +9,7 @@ This module allows you to dynamically add, modify, and render various HTML head 
 
 ### Features:
 - **CSP Compatible**: scripts and inline styles render through Magento's secure renderer, which adds the nonce or hash and whitelists a script's remote host. So does a remote stylesheet, which puts its host into `style-src`; see [Content Security Policy](#content-security-policy)
-- **Performance Optimized**: Efficient element management and rendering
+- **Cost**: a page served from the full page cache costs about 5 µs; a page that is rendered pays about a quarter of a millisecond once, and a few microseconds for each element, see [Cost](#cost)
 
 ### Key Features
 
@@ -127,6 +127,27 @@ Every other link is written as text and adds nothing to the policy: preloads of 
 - `addInlineStyle(string $content, array $attributes = [], ?string $key = null)` - Add inline style
 - `addExternalScript(string $src, array $attributes = [], ?string $key = null)` - Add external script
 - `addInlineScript(string $content, array $attributes = [], ?string $key = null)` - Add inline script
+
+### Cost
+
+Measured on 2026-12-04 on Magento 2.4.9-beta1 with PHP 8.4 and a warm opcode cache, on a Luma page that adds 17 elements (14 KB of tags):
+
+- A page served from the full page cache creates and renders no element. The module costs it about 5 µs: its plugin on the lock-guarded cache loader checks the name of each load, and such a page makes two.
+- A page that is rendered pays once for the module's classes and services: under PHP-FPM about 0.25 ms in all with compiled dependency injection, 0.2 ms of it when the page's first cacheable block renders; in developer mode about 0.4 ms and 0.32 ms.
+- Creating an element takes about 2 µs. Rendering one takes 1 µs for a meta tag, 1.5 µs for a link written as text, 3 µs for a remote script and 7 µs for an inline script. The last two go through Magento's secure renderer: with Magento's Content Security Policy module enabled, it adds a remote script's host to the policy, and reads the policy's configuration for an inline script.
+- Writing the elements into a 110 KB page takes about 16 µs. An HTML response without the placeholder costs one search of its body, about 2 µs for 40 KB. A response that declares another content type is not read.
+- A cacheable block's entry in the block HTML cache grows by 71 bytes when the block adds no element. Elements are stored as the base64 of their JSON: stored with a block, the page's 17 elements (14 KB of tags) take 20 KB, about one and a half times the tags. A short tag costs more: three links of about 170 bytes each take 943 bytes.
+
+### Parts of the manager
+
+`HeadTagManagerInterface` creates the elements, keeps them and renders them. Code that only keeps them, or only renders them, asks for that part:
+
+| Interface | Methods | For |
+|---|---|---|
+| `Hryvinskyi\HeadTagManager\Api\HeadElementCollectionInterface` | `addElement()`, `removeElement()`, `hasElement()`, `getElement()`, `getAllElements()`, `clear()` | Code that keeps or reads elements |
+| `Hryvinskyi\HeadTagManager\Api\HeadRendererInterface` | `render()`, `getRenderedElements()` | Code that prints them |
+
+`HeadTagManagerInterface` extends both, and the three are one object for a request. A module that replaces the manager sets the `<preference>` for `HeadTagManagerInterface` alone; the two parts resolve through it.
 
 ### Element Sort Order
 
@@ -298,9 +319,24 @@ $headTagManager->createElement('custom', [
 ], 'custom_key');
 ```
 
-## Integration
+## Where the elements are written
 
-The module injects head elements at the `<!-- {{HRYVINSKYI:PLACEHOLDER:HEAD_ADDITIONAL}} -->` placeholder in your HTML output, and removes the placeholder when there is nothing to inject.
+A page renders its head before its body, and most elements are added by blocks of the body. So the module's head template, `Hryvinskyi_HeadTagManager::head_additional_placeholder.phtml`, prints a placeholder, the comment `<!-- {{HRYVINSKYI:PLACEHOLDER:HEAD_ADDITIONAL}} -->`, and an `after` plugin on `Magento\Framework\Controller\ResultInterface::renderResult()` writes the rendered elements into the finished page. The plugin runs before the page cache's own, so the full page cache stores the page with its elements.
+
+Where the placeholder stands depends on the theme:
+
+| Theme | Layout handle | Where the placeholder stands |
+|---|---|---|
+| A theme that prints Magento's `require.js` block: Luma, Blank and the themes built on them | `default` | In the `require.js` block, which the page prints first in `<head>`. `default.xml` gives that block the module's template, which prints the container `before_head_additional`, the placeholder, and the container `after_head_additional`. The first container holds the module's block `require.js.origional`, which prints Magento's own `Magento_Theme::page/js/require_js.phtml` |
+| A Hyvä theme | `default_hyva` | At the start of `head.additional`, in the container `before_head_additional`. The container `after_head_additional` ends `head.additional` |
+
+A layout instruction that removes the `require.js` block, or calls `setTemplate` on it after the module's, takes the placeholder away. A `template` attribute on a reference to the block does not: Magento applies it when the block is created and runs the module's `setTemplate` action afterwards. Any other theme gets no elements, and nothing is logged: print the module's template in that theme's head, as `default_hyva.xml` does.
+
+The elements are written once, in sort order, where the placeholder stands. One rule moves a tag. A browser looks for the tag that declares a page's character encoding (`<meta charset="utf-8">`, or the `http-equiv="Content-Type"` form) only in the first 1024 bytes of the page, so that tag has to stay at the top of the head. When the declaration follows the placeholder in the head, as it does in Luma, the declaration is moved up to where the placeholder stands and the elements follow it, each on its own line. Everything else keeps its order: what `after_head_additional` holds still follows the elements. A placeholder that follows the declaration, as in a Hyvä theme, takes the elements where it stands, and so does any placeholder on a page that adds no elements.
+
+Only the head the placeholder stands in is searched, as far as its closing `</head>`, and only its first declaration counts. A tag spelled inside a script, a style or a comment does not count.
+
+Only a page is changed. A response that declares a content type other than HTML, a JSON answer for instance, is not read. An HTML response without the placeholder is left as it is. A response whose class is listed in the `skipClasses` argument of `Hryvinskyi\HeadTagManager\Plugin\Framework\Controller\Result` is not read either; the module's `etc/frontend/di.xml` lists file downloads there. A module adds a class to the list in its own `etc/frontend/di.xml`: the argument is set for the frontend area, and that replaces the items of a global `etc/di.xml`. In a page, every placeholder is removed, also when there are no elements or rendering them failed.
 
 ## Upgrading from 3.x
 

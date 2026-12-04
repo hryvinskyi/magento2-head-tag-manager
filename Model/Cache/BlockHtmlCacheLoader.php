@@ -12,7 +12,7 @@ namespace Hryvinskyi\HeadTagManager\Model\Cache;
 use Hryvinskyi\HeadTagManager\Api\Cache\BlockHtmlCacheLoaderInterface;
 use Hryvinskyi\HeadTagManager\Api\Cache\CachedBlockHtmlCodecInterface;
 use Hryvinskyi\HeadTagManager\Api\HeadElement\HeadElementInterface;
-use Hryvinskyi\HeadTagManager\Api\HeadTagManagerInterface;
+use Hryvinskyi\HeadTagManager\Api\HeadElementCollectionInterface;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -39,12 +39,12 @@ class BlockHtmlCacheLoader implements BlockHtmlCacheLoaderInterface
 {
     /**
      * @param CachedBlockHtmlCodecInterface $codec writes the elements into the entry and reads them back
-     * @param HeadTagManagerInterface $headTagManager holds the page's head elements
+     * @param HeadElementCollectionInterface $headElements holds the page's head elements
      * @param LoggerInterface $logger records an entry stored without its elements or an element that is not restored
      */
     public function __construct(
         private readonly CachedBlockHtmlCodecInterface $codec,
-        private readonly HeadTagManagerInterface $headTagManager,
+        private readonly HeadElementCollectionInterface $headElements,
         private readonly LoggerInterface $logger
     ) {
     }
@@ -60,7 +60,7 @@ class BlockHtmlCacheLoader implements BlockHtmlCacheLoaderInterface
         return [
             'loader' => fn (): mixed => $this->load($loader),
             'collector' => function () use ($collector, &$added): mixed {
-                $before = $this->headTagManager->getAllElements();
+                $before = $this->headElements->getAllElements();
                 $result = $collector();
                 $added = $this->addedSince($before);
 
@@ -93,7 +93,7 @@ class BlockHtmlCacheLoader implements BlockHtmlCacheLoaderInterface
 
             // A key of digits comes back from the stored JSON as a number; the manager keys elements by text.
             foreach ($decoded['elements'] as $key => $element) {
-                $this->headTagManager->addElement($element, (string)$key);
+                $this->headElements->addElement($element, (string)$key);
             }
         } catch (\Throwable $e) {
             $this->logger->warning('The head elements of a cached block could not be restored; it renders again', [
@@ -109,13 +109,21 @@ class BlockHtmlCacheLoader implements BlockHtmlCacheLoaderInterface
     /**
      * The elements whose key is new since the snapshot, or holds another object than it did then
      *
+     * Most blocks add nothing. Their render leaves the collection as the snapshot found it, which one comparison
+     * of the two arrays tells, so only a block that did add or replace an element has the elements walked.
+     *
      * @param array<string,HeadElementInterface> $before the elements before the block rendered
      * @return array<string, HeadElementInterface>
      */
     private function addedSince(array $before): array
     {
+        $now = $this->headElements->getAllElements();
+        if ($now === $before) {
+            return [];
+        }
+
         $added = [];
-        foreach ($this->headTagManager->getAllElements() as $key => $element) {
+        foreach ($now as $key => $element) {
             if (($before[$key] ?? null) !== $element) {
                 $added[$key] = $element;
             }
